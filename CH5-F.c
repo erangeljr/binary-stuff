@@ -8,7 +8,6 @@
 
 
 #include<stdio.h>
-#include<conio.h>
 #include<stdarg.h>
 #include<stdlib.h>
 
