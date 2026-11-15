@@ -1,0 +1,2 @@
+/usr/bin/ld: /tmp/cciEodxK.o:(.data.rel.local.DW.ref.__gxx_personality_v0[DW.ref.__gxx_personality_v0]+0x0): undefined reference to `__gxx_personality_v0'
+collect2: error: ld returned 1 exit status
