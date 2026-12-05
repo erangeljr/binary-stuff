@@ -11,9 +11,27 @@
 #include<stdarg.h>
 #include<stdlib.h>
 
-double sum_doubles(double, ...);		/* Function Prototype	*/
-double mult_doubles(double, ...);		/* Function Prototype	*/
+/**
+ * Add a count of double-precision values passed in a variable argument list.
+ *
+ * @param nmbr Number of values following nmbr.
+ * @return Sum of the supplied values.
+ */
+double sum_doubles(int nmbr, ...);
 
+/**
+ * Multiply a count of double-precision values passed in a variable argument list.
+ *
+ * @param nmbr Number of values following nmbr.
+ * @return Product of the supplied values.
+ */
+double mult_doubles(int nmbr, ...);
+
+/**
+ * Read eight values, print their sum and product, then repeat with four values.
+ *
+ * @return 0 after successful completion.
+ */
 int main()
 {
 	double n1, n2,
@@ -41,18 +59,26 @@ int main()
 
 	return 0;
 }
-double sum_doubles(double nmbr,...)		/* Function Definition	*/
+
+/**
+ * Read nmbr double values from a variable argument list and add them.
+ */
+double sum_doubles(int nmbr,...)
 {
 	va_list argptr;
 	int i;
-	double sum;
+	double sum = 0.0;
 	va_start(argptr,nmbr);
 	for(i=1; i<=nmbr; ++i)
 		sum += va_arg(argptr,double);
 	va_end(argptr);
 	return sum;
 }
-double mult_doubles(double nmbr,...)	/* Function Definition	*/
+
+/**
+ * Read nmbr double values from a variable argument list and multiply them.
+ */
+double mult_doubles(int nmbr,...)
 {
 	va_list argptr;
 	int i;
