@@ -39,6 +39,55 @@ hexdump(const uint8_t *bytes, uint64_t size, uint64_t base)
 }
 
 /**
+ * Return a short label for a symbol's binding.
+ *
+ * @param bind Symbol binding.
+ * @return "LOCAL", "GLOBAL", "WEAK", or "?" if unknown.
+ */
+static const char *
+bind_str(Symbol::SymbolBind bind)
+{
+  switch(bind) {
+  case Symbol::SYM_BIND_LOCAL:  return "LOCAL";
+  case Symbol::SYM_BIND_GLOBAL: return "GLOBAL";
+  case Symbol::SYM_BIND_WEAK:   return "WEAK";
+  default:                      return "?";
+  }
+}
+
+/**
+ * Print every loaded symbol of one type as a table.
+ *
+ * @param bin   Loaded binary.
+ * @param type  Which symbols to print (functions or data objects).
+ * @param title Heading printed above the table; nothing is printed if the
+ *              binary has no symbols of this type.
+ */
+static void
+print_symbols(Binary *bin, Symbol::SymbolType type, const char *title)
+{
+  size_t i, count;
+  Symbol *sym;
+
+  count = 0;
+  for(i = 0; i < bin->symbols.size(); i++) {
+    if(bin->symbols[i].type == type) count++;
+  }
+  if(!count) return;
+
+  printf("%s (%zu)\n", title, count);
+  printf("  name                                     addr               type bind\n");
+  for(i = 0; i < bin->symbols.size(); i++) {
+    sym = &bin->symbols[i];
+    if(sym->type != type) continue;
+    printf("  %-40s 0x%016jx %-4s %s\n",
+           sym->name.c_str(), (uintmax_t)sym->addr,
+           type == Symbol::SYM_TYPE_FUNC ? "FUNC" : "DATA",
+           bind_str(sym->bind));
+  }
+}
+
+/**
  * Load a binary and describe it. With a section name, dump that section's
  * contents in hex; without one, list all sections and symbols.
  *
@@ -53,7 +102,6 @@ main(int argc, char *argv[])
   size_t i;
   Binary bin;
   Section *sec;
-  Symbol *sym;
   std::string fname;
   std::string secname;
   int ret;
@@ -85,16 +133,8 @@ main(int argc, char *argv[])
              sec->type == Section::SEC_TYPE_CODE ? "CODE" : "DATA");
     }
 
-    if(bin.symbols.size() > 0) {
-      printf("scanned symbol tables\n");
-      printf("  name                                     addr               type\n");
-      for(i = 0; i < bin.symbols.size(); i++) {
-        sym = &bin.symbols[i];
-        printf("  %-40s 0x%016jx %s\n",
-               sym->name.c_str(), (uintmax_t)sym->addr,
-               (sym->type & Symbol::SYM_TYPE_FUNC) ? "FUNC" : "");
-      }
-    }
+    print_symbols(&bin, Symbol::SYM_TYPE_FUNC, "function symbols");
+    print_symbols(&bin, Symbol::SYM_TYPE_DATA, "data symbols");
 
     unload_binary(&bin);
     return 0;

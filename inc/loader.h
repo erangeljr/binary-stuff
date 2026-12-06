@@ -9,19 +9,29 @@ class Binary;
 class Section;
 class Symbol;
 
-/** Represents a named function symbol discovered in a binary. */
+/** Represents a named function or data symbol discovered in a binary. */
 class Symbol {
 public:
   /** Kinds of symbols supported by the loader. */
   enum SymbolType {
     SYM_TYPE_UKN  = 0,
-    SYM_TYPE_FUNC = 1
+    SYM_TYPE_FUNC = 1,  /**< Function (BSF_FUNCTION, ELF STT_FUNC).    */
+    SYM_TYPE_DATA = 2   /**< Data object (BSF_OBJECT, ELF STT_OBJECT). */
   };
 
-  /** Initialize a symbol with unknown type and no address. */
-  Symbol() : type(SYM_TYPE_UKN), name(), addr(0) {}
+  /** Symbol binding (scope), from BSF_LOCAL, BSF_GLOBAL and BSF_WEAK. */
+  enum SymbolBind {
+    SYM_BIND_UKN    = 0,
+    SYM_BIND_LOCAL  = 1,
+    SYM_BIND_GLOBAL = 2,
+    SYM_BIND_WEAK   = 3
+  };
+
+  /** Initialize a symbol with unknown type and binding and no address. */
+  Symbol() : type(SYM_TYPE_UKN), bind(SYM_BIND_UKN), name(), addr(0) {}
 
   SymbolType  type;
+  SymbolBind  bind;
   std::string name;
   uint64_t    addr;
 };
@@ -118,4 +128,3 @@ int load_binary(std::string &fname, Binary *bin, Binary::BinaryType type);
 void unload_binary (Binary *bin);
 
 #endif /* LOADER_H */
-
