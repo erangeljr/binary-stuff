@@ -6,9 +6,87 @@
 
 #include <string>
 #include <vector>
+#include <map>
 
 #include <bfd.h>
 #include "loader.h"
+
+
+/* Per-name bookkeeping used to resolve weak symbols while loading.  Shared
+ * by the static and dynamic symbol passes so that a definition in either
+ * table can override a weak one seen earlier in the other. */
+struct SymbolSlot {
+  size_t index;  /* Position of the kept symbol in Binary::symbols. */
+  bool   weak;   /* Whether the kept symbol is a weak definition.   */
+  bool   undef;  /* Whether the kept symbol is only a reference.    */
+};
+typedef std::map<std::string, SymbolSlot> SymbolIndex;
+
+
+/**
+ * Add a function symbol to the binary, applying weak-symbol override rules.
+ *
+ * Only defined global symbols take part in overriding; local symbols are
+ * always added, because two static functions with the same name in
+ * different source files are distinct functions.  For a global name:
+ *   - the first definition is added and remembered;
+ *   - a later definition replaces a kept weak definition in place, so only
+ *     the latest version survives;
+ *   - a later weak definition never replaces a kept regular (strong) one;
+ *   - a later strong definition alongside a kept strong one is a duplicate
+ *     of the same symbol (for example, exported in both .symtab and
+ *     .dynsym) and is skipped.
+ * Undefined symbols (imports) are references, not definitions: they are
+ * added only if no definition of that name has been seen, and they never
+ * replace one.
+ *
+ * @param bin Output structure receiving the symbol.
+ * @param bsym The libbfd symbol to add; must have BSF_FUNCTION set.
+ * @param index Name-to-slot map shared across symbol tables.
+ */
+static void
+add_function_symbol(Binary *bin, asymbol *bsym, SymbolIndex &index)
+{
+  Symbol *sym;
+  std::string name(bsym->name);
+  bool is_weak    = (bsym->flags & BSF_WEAK) != 0;
+  bool is_global  = (bsym->flags & (BSF_GLOBAL | BSF_WEAK | BSF_GNU_UNIQUE)) != 0;
+  bool is_undef   = bfd_is_und_section(bsym->section);
+  SymbolIndex::iterator it;
+
+  if(is_global || is_undef) {
+    it = index.find(name);
+    if(it != index.end()) {
+      if(is_undef) {
+        return;  /* A reference never replaces anything already kept. */
+      }
+      if(it->second.weak || it->second.undef) {
+        /* Override the weak (or undefined placeholder) symbol in place. */
+        sym = &bin->symbols[it->second.index];
+        sym->addr = bfd_asymbol_value(bsym);
+        it->second.weak  = is_weak;
+        it->second.undef = false;
+      }
+      /* Otherwise the kept symbol is strong: weak and duplicate strong
+       * definitions are dropped. */
+      return;
+    }
+  }
+
+  bin->symbols.push_back(Symbol());
+  sym = &bin->symbols.back();
+  sym->type = Symbol::SYM_TYPE_FUNC;
+  sym->name = name;
+  sym->addr = is_undef ? 0 : bfd_asymbol_value(bsym);
+
+  if(is_global || is_undef) {
+    SymbolSlot slot;
+    slot.index = bin->symbols.size() - 1;
+    slot.weak  = is_weak && !is_undef;
+    slot.undef = is_undef;
+    index[name] = slot;
+  }
+}
 
 
 /**
@@ -67,15 +145,15 @@ open_bfd(std::string &fname)
  *
  * @param bfd_h BFD handle for the binary.
  * @param bin Output structure receiving discovered function symbols.
+ * @param index Weak-symbol bookkeeping shared with the dynamic pass.
  * @return Zero on success, or -1 if the symbol table cannot be read.
  */
 static int
-load_symbols_bfd(bfd *bfd_h, Binary *bin)
+load_symbols_bfd(bfd *bfd_h, Binary *bin, SymbolIndex &index)
 {
   int ret;
   long n, nsyms, i;
   asymbol **bfd_symtab;
-  Symbol *sym;
 
   bfd_symtab = NULL;
 
@@ -101,11 +179,7 @@ load_symbols_bfd(bfd *bfd_h, Binary *bin)
     /* Only function symbols are relevant to this loader's callers. */
     for(i = 0; i < nsyms; i++) {
       if(bfd_symtab[i]->flags & BSF_FUNCTION) {
-        bin->symbols.push_back(Symbol());
-        sym = &bin->symbols.back();
-        sym->type = Symbol::SYM_TYPE_FUNC;
-        sym->name = std::string(bfd_symtab[i]->name);
-        sym->addr = bfd_asymbol_value(bfd_symtab[i]);
+        add_function_symbol(bin, bfd_symtab[i], index);
       }
     }
   }
@@ -131,15 +205,15 @@ cleanup:
  *
  * @param bfd_h BFD handle for the binary.
  * @param bin Output structure receiving discovered function symbols.
+ * @param index Weak-symbol bookkeeping shared with the static pass.
  * @return Zero on success, or -1 if the dynamic symbol table cannot be read.
  */
 static int
-load_dynsym_bfd(bfd *bfd_h, Binary *bin)
+load_dynsym_bfd(bfd *bfd_h, Binary *bin, SymbolIndex &index)
 {
   int ret;
   long n, nsyms, i;
   asymbol **bfd_dynsym;
-  Symbol *sym;
 
   bfd_dynsym = NULL;
 
@@ -166,11 +240,7 @@ load_dynsym_bfd(bfd *bfd_h, Binary *bin)
     /* Filter dynamic entries to retain only callable functions. */
     for(i = 0; i < nsyms; i++) {
       if(bfd_dynsym[i]->flags & BSF_FUNCTION) {
-        bin->symbols.push_back(Symbol());
-        sym = &bin->symbols.back();
-        sym->type = Symbol::SYM_TYPE_FUNC;
-        sym->name = std::string(bfd_dynsym[i]->name);
-        sym->addr = bfd_asymbol_value(bfd_dynsym[i]);
+        add_function_symbol(bin, bfd_dynsym[i], index);
       }
     }
   }
@@ -314,9 +384,14 @@ load_binary_bfd(std::string &fname, Binary *bin, Binary::BinaryType type)
     goto fail;
   }
 
-  /* Symbol handling is best-effort only (they may not even be present) */
-  load_symbols_bfd(bfd_h, bin);
-  load_dynsym_bfd(bfd_h, bin);
+  /* Symbol handling is best-effort only (they may not even be present).
+   * Both passes share one index so a definition in either table overrides
+   * a weak definition of the same name, keeping only the latest version. */
+  {
+    SymbolIndex symindex;
+    load_symbols_bfd(bfd_h, bin, symindex);
+    load_dynsym_bfd(bfd_h, bin, symindex);
+  }
 
   /* Section bytes are required for code/data analysis and cannot be optional. */
   if(load_sections_bfd(bfd_h, bin) < 0) goto fail;
@@ -371,4 +446,3 @@ unload_binary(Binary *bin)
     }
   }
 }
-
