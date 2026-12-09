@@ -30,13 +30,13 @@ typedef std::map<std::string, SymbolSlot> SymbolIndex;
  * @return The symbol's binding; undefined non-weak references are global.
  */
 static Symbol::SymbolBind
-symbol_bind(asymbol *bfd_symbol)
+binding_from_bfd_flags(asymbol *bfd_symbol)
 {
   if(bfd_symbol->flags & BSF_WEAK)                      return Symbol::SYM_BIND_WEAK;
   if(bfd_symbol->flags & (BSF_GLOBAL | BSF_GNU_UNIQUE)) return Symbol::SYM_BIND_GLOBAL;
   if(bfd_symbol->flags & BSF_LOCAL)                     return Symbol::SYM_BIND_LOCAL;
   if(bfd_is_und_section(bfd_symbol->section))           return Symbol::SYM_BIND_GLOBAL;
-  return Symbol::SYM_BIND_UKN;
+  return Symbol::SYM_BIND_UNKNOWN;
 }
 
 
@@ -44,15 +44,15 @@ symbol_bind(asymbol *bfd_symbol)
  * Classify a libbfd symbol as a function or a data object.
  *
  * @param bfd_symbol The libbfd symbol.
- * @param classified_type Receives SYM_TYPE_FUNC or SYM_TYPE_DATA.
+ * @param classified_type Receives SYM_TYPE_FUNCTION or SYM_TYPE_DATA.
  * @return true if the symbol is a function or data object and should be
  *         loaded; false for every other kind (sections, files, etc.).
  */
 static bool
-symbol_type(asymbol *bfd_symbol, Symbol::SymbolType *classified_type)
+classify_bfd_symbol(asymbol *bfd_symbol, Symbol::SymbolType *classified_type)
 {
   if(bfd_symbol->flags & BSF_FUNCTION) {
-    *classified_type = Symbol::SYM_TYPE_FUNC;
+    *classified_type = Symbol::SYM_TYPE_FUNCTION;
     return true;
   }
   if(bfd_symbol->flags & BSF_OBJECT) {
@@ -117,16 +117,16 @@ add_symbol(Binary *binary, asymbol *bfd_symbol, Symbol::SymbolType symbol_kind,
       symbol = &binary->symbols[existing_entry->second.symbol_position];
       if(existing_entry->second.is_weak || existing_entry->second.is_undefined) {
         /* Override the weak (or undefined placeholder) symbol in place. */
-        symbol->type = symbol_kind;
-        symbol->bind = symbol_bind(bfd_symbol);
-        symbol->addr = bfd_asymbol_value(bfd_symbol);
+        symbol->symbol_type = symbol_kind;
+        symbol->binding = binding_from_bfd_flags(bfd_symbol);
+        symbol->address = bfd_asymbol_value(bfd_symbol);
         existing_entry->second.is_weak      = is_weak;
         existing_entry->second.is_undefined = false;
         return;
       }
       /* The kept symbol is strong.  Weak definitions and duplicates of the
        * same symbol are dropped; another version is kept separately. */
-      if(is_weak || symbol->addr == bfd_asymbol_value(bfd_symbol)) {
+      if(is_weak || symbol->address == bfd_asymbol_value(bfd_symbol)) {
         return;
       }
     }
@@ -134,10 +134,10 @@ add_symbol(Binary *binary, asymbol *bfd_symbol, Symbol::SymbolType symbol_kind,
 
   binary->symbols.push_back(Symbol());
   symbol = &binary->symbols.back();
-  symbol->type = symbol_kind;
-  symbol->bind = symbol_bind(bfd_symbol);
+  symbol->symbol_type = symbol_kind;
+  symbol->binding = binding_from_bfd_flags(bfd_symbol);
   symbol->name = symbol_name;
-  symbol->addr = is_undefined ? 0 : bfd_asymbol_value(bfd_symbol);
+  symbol->address = is_undefined ? 0 : bfd_asymbol_value(bfd_symbol);
 
   if(is_first_sighting) {
     SymbolSlot new_slot;
@@ -239,7 +239,7 @@ load_symbols_bfd(bfd *bfd_handle, Binary *binary, SymbolIndex &name_index)
     }
     /* Keep functions and data objects, both local and global. */
     for(symbol_number = 0; symbol_number < symbol_count; symbol_number++) {
-      if(symbol_type(bfd_symbol_table[symbol_number], &symbol_kind)) {
+      if(classify_bfd_symbol(bfd_symbol_table[symbol_number], &symbol_kind)) {
         add_symbol(binary, bfd_symbol_table[symbol_number], symbol_kind, name_index);
       }
     }
@@ -301,7 +301,7 @@ load_dynsym_bfd(bfd *bfd_handle, Binary *binary, SymbolIndex &name_index)
     }
     /* Filter dynamic entries to retain only functions and data objects. */
     for(symbol_number = 0; symbol_number < symbol_count; symbol_number++) {
-      if(symbol_type(bfd_dynamic_table[symbol_number], &symbol_kind)) {
+      if(classify_bfd_symbol(bfd_dynamic_table[symbol_number], &symbol_kind)) {
         add_symbol(binary, bfd_dynamic_table[symbol_number], symbol_kind, name_index);
       }
     }
@@ -363,20 +363,20 @@ load_sections_bfd(bfd *bfd_handle, Binary *binary)
     binary->sections.push_back(Section());
     section = &binary->sections.back();
 
-    section->binary = binary;
+    section->owning_binary = binary;
     section->name   = std::string(section_name);
-    section->type   = section_type;
-    section->vma    = section_vma;
-    section->size   = section_size;
-    section->bytes  = (uint8_t*)malloc(section_size);
-    if(!section->bytes) {
+    section->section_type   = section_type;
+    section->virtual_address    = section_vma;
+    section->size_in_bytes   = section_size;
+    section->contents  = (uint8_t*)malloc(section_size);
+    if(!section->contents) {
       fprintf(stderr, "out of memory\n");
       return -1;
     }
 
     /* Copy raw section contents so it remains usable after BFD is closed. */
     if(!bfd_get_section_contents(bfd_handle, current_bfd_section,
-                                 section->bytes, 0, section_size)) {
+                                 section->contents, 0, section_size)) {
       fprintf(stderr, "failed to read section '%s' (%s)\n",
               section_name, bfd_errmsg(bfd_get_error()));
       return -1;
@@ -417,16 +417,16 @@ load_binary_bfd(std::string &filename, Binary *binary,
 
   /* Preserve both the original filename and the entry point reported by BFD. */
   binary->filename = std::string(filename);
-  binary->entry    = bfd_get_start_address(bfd_handle);
+  binary->entry_point_address    = bfd_get_start_address(bfd_handle);
 
   /* Record the on-disk format and normalize the supported flavors. */
-  binary->type_str = std::string(bfd_handle->xvec->name);
+  binary->binary_type_name = std::string(bfd_handle->xvec->name);
   switch(bfd_handle->xvec->flavour) {
   case bfd_target_elf_flavour:
-    binary->type = Binary::BIN_TYPE_ELF;
+    binary->binary_type = Binary::BIN_TYPE_ELF;
     break;
   case bfd_target_coff_flavour:
-    binary->type = Binary::BIN_TYPE_PE;
+    binary->binary_type = Binary::BIN_TYPE_PE;
     break;
   case bfd_target_unknown_flavour:
   default:
@@ -436,15 +436,15 @@ load_binary_bfd(std::string &filename, Binary *binary,
 
   /* Normalize architecture metadata to the loader's limited x86 model. */
   arch_info = bfd_get_arch_info(bfd_handle);
-  binary->arch_str = std::string(arch_info->printable_name);
+  binary->architecture_name = std::string(arch_info->printable_name);
   switch(arch_info->mach) {
   case bfd_mach_i386_i386:
-    binary->arch = Binary::ARCH_X86;
-    binary->bits = 32;
+    binary->architecture = Binary::ARCH_X86;
+    binary->address_width_bits = 32;
     break;
   case bfd_mach_x86_64:
-    binary->arch = Binary::ARCH_X86;
-    binary->bits = 64;
+    binary->architecture = Binary::ARCH_X86;
+    binary->address_width_bits = 64;
     break;
   default:
     fprintf(stderr, "unsupported architecture (%s)\n",
@@ -509,8 +509,8 @@ unload_binary(Binary *binary)
   /* Each section owns its bytes buffer independently. */
   for(section_index = 0; section_index < binary->sections.size(); section_index++) {
     section = &binary->sections[section_index];
-    if(section->bytes) {
-      free(section->bytes);
+    if(section->contents) {
+      free(section->contents);
     }
   }
 }

@@ -14,26 +14,27 @@ class Symbol {
 public:
   /** Kinds of symbols supported by the loader. */
   enum SymbolType {
-    SYM_TYPE_UKN  = 0,
-    SYM_TYPE_FUNC = 1,  /**< Function (BSF_FUNCTION, ELF STT_FUNC).    */
-    SYM_TYPE_DATA = 2   /**< Data object (BSF_OBJECT, ELF STT_OBJECT). */
+    SYM_TYPE_UNKNOWN  = 0,
+    SYM_TYPE_FUNCTION = 1,  /**< Function (BSF_FUNCTION, ELF STT_FUNC).    */
+    SYM_TYPE_DATA     = 2   /**< Data object (BSF_OBJECT, ELF STT_OBJECT). */
   };
 
   /** Symbol binding (scope), from BSF_LOCAL, BSF_GLOBAL and BSF_WEAK. */
   enum SymbolBind {
-    SYM_BIND_UKN    = 0,
-    SYM_BIND_LOCAL  = 1,
-    SYM_BIND_GLOBAL = 2,
-    SYM_BIND_WEAK   = 3
+    SYM_BIND_UNKNOWN = 0,
+    SYM_BIND_LOCAL   = 1,
+    SYM_BIND_GLOBAL  = 2,
+    SYM_BIND_WEAK    = 3
   };
 
   /** Initialize a symbol with unknown type and binding and no address. */
-  Symbol() : type(SYM_TYPE_UKN), bind(SYM_BIND_UKN), name(), addr(0) {}
+  Symbol() : symbol_type(SYM_TYPE_UNKNOWN), binding(SYM_BIND_UNKNOWN),
+             name(), address(0) {}
 
-  SymbolType  type;
-  SymbolBind  bind;
-  std::string name;
-  uint64_t    addr;
+  SymbolType  symbol_type;  /**< Function or data object.                    */
+  SymbolBind  binding;      /**< Local, global, or weak scope.               */
+  std::string name;         /**< Symbol name, possibly with an @VERSION tag. */
+  uint64_t    address;      /**< Virtual address; 0 for undefined imports.   */
 };
 
 /** Represents one code or data section loaded from a binary. */
@@ -47,25 +48,28 @@ public:
   };
 
   /** Initialize a section with no owning binary or allocated contents. */
-  Section() : binary(NULL), type(SEC_TYPE_NONE), vma(0), size(0), bytes(NULL) {}
+  Section() : owning_binary(NULL), section_type(SEC_TYPE_NONE),
+              virtual_address(0), size_in_bytes(0), contents(NULL) {}
 
   /**
    * Determine whether a virtual address falls within this section.
    *
    * @param address Virtual address to test.
-   * @return true when address is covered by [vma, vma + size).
+   * @return true when address is covered by
+   *         [virtual_address, virtual_address + size_in_bytes).
    */
   bool contains (uint64_t address) {
-    /* Subtracting vma first avoids accepting addresses that wrap around. */
-    return (address >= vma) && (address-vma < size);
+    /* Subtracting the base first avoids accepting addresses that wrap around. */
+    return (address >= virtual_address) &&
+           (address - virtual_address < size_in_bytes);
   }
 
-  Binary       *binary;  /**< Binary that owns this section. */
-  std::string   name;
-  SectionType   type;
-  uint64_t      vma;
-  uint64_t      size;
-  uint8_t       *bytes;
+  Binary       *owning_binary;    /**< Binary that owns this section.         */
+  std::string   name;             /**< Section name, e.g. ".text".            */
+  SectionType   section_type;     /**< Code or data.                          */
+  uint64_t      virtual_address;  /**< Load address (VMA) of the first byte.  */
+  uint64_t      size_in_bytes;    /**< Number of bytes in contents.           */
+  uint8_t      *contents;         /**< Raw section bytes, owned by the section. */
 };
 
 /** Stores normalized metadata and content loaded from a binary. */
@@ -84,7 +88,8 @@ public:
   };
 
   /** Initialize a binary with no detected format, architecture, or entry point. */
-  Binary() : type(BIN_TYPE_AUTO), arch(ARCH_NONE), bits(0), entry(0) {}
+  Binary() : binary_type(BIN_TYPE_AUTO), architecture(ARCH_NONE),
+             address_width_bits(0), entry_point_address(0) {}
 
   /**
    * Find the conventional executable text section.
@@ -99,15 +104,15 @@ public:
     return NULL;
   }
 
-  std::string          filename;
-  BinaryType           type;
-  std::string          type_str;
-  BinaryArch           arch;
-  std::string          arch_str;
-  unsigned             bits;
-  uint64_t             entry;
-  std::vector<Section> sections;
-  std::vector<Symbol>  symbols;
+  std::string          filename;             /**< Path the binary was loaded from.  */
+  BinaryType           binary_type;          /**< ELF or PE.                        */
+  std::string          binary_type_name;     /**< BFD target name, e.g. elf64-x86-64. */
+  BinaryArch           architecture;         /**< Instruction-set architecture.     */
+  std::string          architecture_name;    /**< BFD name, e.g. i386:x86-64.       */
+  unsigned             address_width_bits;   /**< 32 or 64.                         */
+  uint64_t             entry_point_address;  /**< Address execution starts at.     */
+  std::vector<Section> sections;             /**< Loaded code and data sections.    */
+  std::vector<Symbol>  symbols;              /**< Loaded function and data symbols. */
 };
 
 /**

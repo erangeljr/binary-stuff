@@ -13,31 +13,31 @@ static const uint64_t BYTES_PER_LINE = 16;
 /**
  * Print a buffer as a hex dump: address, 16 hex bytes, and printable ASCII.
  *
- * @param bytes        Buffer to dump.
- * @param size         Number of bytes in the buffer.
+ * @param buffer       Bytes to dump.
+ * @param buffer_size  Number of bytes in the buffer.
  * @param base_address Address shown for the first byte (the section's VMA).
  */
 static void
-hexdump(const uint8_t *bytes, uint64_t size, uint64_t base_address)
+hexdump(const uint8_t *buffer, uint64_t buffer_size, uint64_t base_address)
 {
   uint64_t line_offset, column;
 
-  for(line_offset = 0; line_offset < size; line_offset += BYTES_PER_LINE) {
+  for(line_offset = 0; line_offset < buffer_size; line_offset += BYTES_PER_LINE) {
     printf("  0x%016jx  ", (uintmax_t)(base_address + line_offset));
 
     /* Hex column; pad short final lines so the ASCII column lines up. */
     for(column = 0; column < BYTES_PER_LINE; column++) {
-      if(line_offset + column < size) printf("%02x ", bytes[line_offset + column]);
-      else                            printf("   ");
+      if(line_offset + column < buffer_size) printf("%02x ", buffer[line_offset + column]);
+      else                                   printf("   ");
       if(column == BYTES_PER_LINE / 2 - 1) printf(" ");
     }
 
     /* ASCII column; non-printable bytes are shown as '.'. */
     printf(" |");
     for(column = 0;
-        column < BYTES_PER_LINE && line_offset + column < size;
+        column < BYTES_PER_LINE && line_offset + column < buffer_size;
         column++) {
-      uint8_t byte_value = bytes[line_offset + column];
+      uint8_t byte_value = buffer[line_offset + column];
       printf("%c", isprint(byte_value) ? byte_value : '.');
     }
     printf("|\n");
@@ -47,13 +47,13 @@ hexdump(const uint8_t *bytes, uint64_t size, uint64_t base_address)
 /**
  * Return a short label for a symbol's binding.
  *
- * @param bind Symbol binding.
+ * @param binding Symbol binding.
  * @return "LOCAL", "GLOBAL", "WEAK", or "?" if unknown.
  */
 static const char *
-bind_str(Symbol::SymbolBind bind)
+binding_name(Symbol::SymbolBind binding)
 {
-  switch(bind) {
+  switch(binding) {
   case Symbol::SYM_BIND_LOCAL:  return "LOCAL";
   case Symbol::SYM_BIND_GLOBAL: return "GLOBAL";
   case Symbol::SYM_BIND_WEAK:   return "WEAK";
@@ -77,7 +77,7 @@ print_symbols(Binary *binary, Symbol::SymbolType symbol_type, const char *title)
 
   matching_count = 0;
   for(symbol_index = 0; symbol_index < binary->symbols.size(); symbol_index++) {
-    if(binary->symbols[symbol_index].type == symbol_type) matching_count++;
+    if(binary->symbols[symbol_index].symbol_type == symbol_type) matching_count++;
   }
   if(!matching_count) return;
 
@@ -85,11 +85,11 @@ print_symbols(Binary *binary, Symbol::SymbolType symbol_type, const char *title)
   printf("  name                                     addr               type bind\n");
   for(symbol_index = 0; symbol_index < binary->symbols.size(); symbol_index++) {
     symbol = &binary->symbols[symbol_index];
-    if(symbol->type != symbol_type) continue;
+    if(symbol->symbol_type != symbol_type) continue;
     printf("  %-40s 0x%016jx %-4s %s\n",
-           symbol->name.c_str(), (uintmax_t)symbol->addr,
-           symbol_type == Symbol::SYM_TYPE_FUNC ? "FUNC" : "DATA",
-           bind_str(symbol->bind));
+           symbol->name.c_str(), (uintmax_t)symbol->address,
+           symbol_type == Symbol::SYM_TYPE_FUNCTION ? "FUNC" : "DATA",
+           binding_name(symbol->binding));
   }
 }
 
@@ -125,8 +125,8 @@ main(int argc, char *argv[])
 
   printf("loaded binary '%s' %s/%s (%u bits) entry@0x%016jx\n\n",
          binary.filename.c_str(),
-         binary.type_str.c_str(), binary.arch_str.c_str(),
-         binary.bits, (uintmax_t)binary.entry);
+         binary.binary_type_name.c_str(), binary.architecture_name.c_str(),
+         binary.address_width_bits, (uintmax_t)binary.entry_point_address);
 
   /* Without a section name, describe the whole binary as before. */
   if(argc < 3) {
@@ -135,12 +135,12 @@ main(int argc, char *argv[])
     for(section_index = 0; section_index < binary.sections.size(); section_index++) {
       section = &binary.sections[section_index];
       printf("  0x%016jx %-8ju %-20s %s\n",
-             (uintmax_t)section->vma, (uintmax_t)section->size,
+             (uintmax_t)section->virtual_address, (uintmax_t)section->size_in_bytes,
              section->name.c_str(),
-             section->type == Section::SEC_TYPE_CODE ? "CODE" : "DATA");
+             section->section_type == Section::SEC_TYPE_CODE ? "CODE" : "DATA");
     }
 
-    print_symbols(&binary, Symbol::SYM_TYPE_FUNC, "function symbols");
+    print_symbols(&binary, Symbol::SYM_TYPE_FUNCTION, "function symbols");
     print_symbols(&binary, Symbol::SYM_TYPE_DATA, "data symbols");
 
     unload_binary(&binary);
@@ -167,9 +167,9 @@ main(int argc, char *argv[])
   } else {
     printf("contents of section '%s' (%s, vma 0x%016jx, %ju bytes)\n",
            section->name.c_str(),
-           section->type == Section::SEC_TYPE_CODE ? "CODE" : "DATA",
-           (uintmax_t)section->vma, (uintmax_t)section->size);
-    hexdump(section->bytes, section->size, section->vma);
+           section->section_type == Section::SEC_TYPE_CODE ? "CODE" : "DATA",
+           (uintmax_t)section->virtual_address, (uintmax_t)section->size_in_bytes);
+    hexdump(section->contents, section->size_in_bytes, section->virtual_address);
     exit_code = 0;
   }
 
