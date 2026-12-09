@@ -52,12 +52,12 @@ public:
   /**
    * Determine whether a virtual address falls within this section.
    *
-   * @param addr Virtual address to test.
-   * @return true when addr is covered by [vma, vma + size).
+   * @param address Virtual address to test.
+   * @return true when address is covered by [vma, vma + size).
    */
-  bool contains (uint64_t addr) {
+  bool contains (uint64_t address) {
     /* Subtracting vma first avoids accepting addresses that wrap around. */
-    return (addr >= vma) && (addr-vma < size);
+    return (address >= vma) && (address-vma < size);
   }
 
   Binary       *binary;  /**< Binary that owns this section. */
@@ -93,8 +93,8 @@ public:
    */
   Section *get_text_section() {
     /* BFD section names are stable for the ELF and PE conventions used here. */
-    for(auto &s : sections) {
-      if(s.name == ".text") return &s;
+    for(auto &section : sections) {
+      if(section.name == ".text") return &section;
     }
     return NULL;
   }
@@ -113,18 +113,18 @@ public:
 /**
  * Load a binary file and populate a caller-provided Binary structure.
  *
- * @param fname Path to the binary file.
- * @param bin Structure receiving metadata, sections, and symbols.
- * @param type Requested format hint; automatic detection is used when supported.
+ * @param filename Path to the binary file.
+ * @param binary Structure receiving metadata, sections, and symbols.
+ * @param requested_type Requested format hint; automatic detection is used when supported.
  * @return Zero on success, or a negative value on failure.
  */
-int load_binary(std::string &fname, Binary *bin, Binary::BinaryType type);
+int load_binary(std::string &filename, Binary *binary, Binary::BinaryType requested_type);
 
 /**
  * Free section memory owned by a loaded Binary structure.
  *
- * @param bin Binary whose section buffers should be released.
+ * @param binary Binary whose section buffers should be released.
  */
-void unload_binary (Binary *bin);
+void unload_binary (Binary *binary);
 
 #endif /* LOADER_H */
