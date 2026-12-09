@@ -7,32 +7,38 @@
 
 #include "inc/loader.h"
 
+/** Number of bytes shown on each line of a hex dump. */
+static const uint64_t BYTES_PER_LINE = 16;
+
 /**
  * Print a buffer as a hex dump: address, 16 hex bytes, and printable ASCII.
  *
- * @param bytes Buffer to dump.
- * @param size  Number of bytes in the buffer.
- * @param base  Address shown for the first byte (the section's VMA).
+ * @param bytes        Buffer to dump.
+ * @param size         Number of bytes in the buffer.
+ * @param base_address Address shown for the first byte (the section's VMA).
  */
 static void
-hexdump(const uint8_t *bytes, uint64_t size, uint64_t base)
+hexdump(const uint8_t *bytes, uint64_t size, uint64_t base_address)
 {
-  uint64_t i, j;
+  uint64_t line_offset, column;
 
-  for(i = 0; i < size; i += 16) {
-    printf("  0x%016jx  ", (uintmax_t)(base + i));
+  for(line_offset = 0; line_offset < size; line_offset += BYTES_PER_LINE) {
+    printf("  0x%016jx  ", (uintmax_t)(base_address + line_offset));
 
     /* Hex column; pad short final lines so the ASCII column lines up. */
-    for(j = 0; j < 16; j++) {
-      if(i + j < size) printf("%02x ", bytes[i + j]);
-      else             printf("   ");
-      if(j == 7) printf(" ");
+    for(column = 0; column < BYTES_PER_LINE; column++) {
+      if(line_offset + column < size) printf("%02x ", bytes[line_offset + column]);
+      else                            printf("   ");
+      if(column == BYTES_PER_LINE / 2 - 1) printf(" ");
     }
 
     /* ASCII column; non-printable bytes are shown as '.'. */
     printf(" |");
-    for(j = 0; j < 16 && i + j < size; j++) {
-      printf("%c", isprint(bytes[i + j]) ? bytes[i + j] : '.');
+    for(column = 0;
+        column < BYTES_PER_LINE && line_offset + column < size;
+        column++) {
+      uint8_t byte_value = bytes[line_offset + column];
+      printf("%c", isprint(byte_value) ? byte_value : '.');
     }
     printf("|\n");
   }
@@ -58,32 +64,32 @@ bind_str(Symbol::SymbolBind bind)
 /**
  * Print every loaded symbol of one type as a table.
  *
- * @param bin   Loaded binary.
- * @param type  Which symbols to print (functions or data objects).
- * @param title Heading printed above the table; nothing is printed if the
- *              binary has no symbols of this type.
+ * @param binary      Loaded binary.
+ * @param symbol_type Which symbols to print (functions or data objects).
+ * @param title       Heading printed above the table; nothing is printed if
+ *                    the binary has no symbols of this type.
  */
 static void
-print_symbols(Binary *bin, Symbol::SymbolType type, const char *title)
+print_symbols(Binary *binary, Symbol::SymbolType symbol_type, const char *title)
 {
-  size_t i, count;
-  Symbol *sym;
+  size_t symbol_index, matching_count;
+  Symbol *symbol;
 
-  count = 0;
-  for(i = 0; i < bin->symbols.size(); i++) {
-    if(bin->symbols[i].type == type) count++;
+  matching_count = 0;
+  for(symbol_index = 0; symbol_index < binary->symbols.size(); symbol_index++) {
+    if(binary->symbols[symbol_index].type == symbol_type) matching_count++;
   }
-  if(!count) return;
+  if(!matching_count) return;
 
-  printf("%s (%zu)\n", title, count);
+  printf("%s (%zu)\n", title, matching_count);
   printf("  name                                     addr               type bind\n");
-  for(i = 0; i < bin->symbols.size(); i++) {
-    sym = &bin->symbols[i];
-    if(sym->type != type) continue;
+  for(symbol_index = 0; symbol_index < binary->symbols.size(); symbol_index++) {
+    symbol = &binary->symbols[symbol_index];
+    if(symbol->type != symbol_type) continue;
     printf("  %-40s 0x%016jx %-4s %s\n",
-           sym->name.c_str(), (uintmax_t)sym->addr,
-           type == Symbol::SYM_TYPE_FUNC ? "FUNC" : "DATA",
-           bind_str(sym->bind));
+           symbol->name.c_str(), (uintmax_t)symbol->addr,
+           symbol_type == Symbol::SYM_TYPE_FUNC ? "FUNC" : "DATA",
+           bind_str(symbol->bind));
   }
 }
 
@@ -99,74 +105,75 @@ print_symbols(Binary *bin, Symbol::SymbolType type, const char *title)
 int
 main(int argc, char *argv[])
 {
-  size_t i;
-  Binary bin;
-  Section *sec;
-  std::string fname;
-  std::string secname;
-  int ret;
+  size_t section_index;
+  Binary binary;
+  Section *section;
+  std::string filename;
+  std::string section_name;
+  int exit_code;
 
   if(argc < 2) {
     printf("Usage: %s <binary> [section]\n", argv[0]);
     return 1;
   }
 
-  fname.assign(argv[1]);
+  filename.assign(argv[1]);
 
-  if(load_binary(fname, &bin, Binary::BIN_TYPE_AUTO) < 0) {
+  if(load_binary(filename, &binary, Binary::BIN_TYPE_AUTO) < 0) {
     return 1;
   }
 
   printf("loaded binary '%s' %s/%s (%u bits) entry@0x%016jx\n\n",
-         bin.filename.c_str(),
-         bin.type_str.c_str(), bin.arch_str.c_str(),
-         bin.bits, (uintmax_t)bin.entry);
+         binary.filename.c_str(),
+         binary.type_str.c_str(), binary.arch_str.c_str(),
+         binary.bits, (uintmax_t)binary.entry);
 
   /* Without a section name, describe the whole binary as before. */
   if(argc < 3) {
     printf("scanned sections\n");
     printf("  vma                size      name                type\n");
-    for(i = 0; i < bin.sections.size(); i++) {
-      sec = &bin.sections[i];
+    for(section_index = 0; section_index < binary.sections.size(); section_index++) {
+      section = &binary.sections[section_index];
       printf("  0x%016jx %-8ju %-20s %s\n",
-             (uintmax_t)sec->vma, (uintmax_t)sec->size, sec->name.c_str(),
-             sec->type == Section::SEC_TYPE_CODE ? "CODE" : "DATA");
+             (uintmax_t)section->vma, (uintmax_t)section->size,
+             section->name.c_str(),
+             section->type == Section::SEC_TYPE_CODE ? "CODE" : "DATA");
     }
 
-    print_symbols(&bin, Symbol::SYM_TYPE_FUNC, "function symbols");
-    print_symbols(&bin, Symbol::SYM_TYPE_DATA, "data symbols");
+    print_symbols(&binary, Symbol::SYM_TYPE_FUNC, "function symbols");
+    print_symbols(&binary, Symbol::SYM_TYPE_DATA, "data symbols");
 
-    unload_binary(&bin);
+    unload_binary(&binary);
     return 0;
   }
 
   /* Find the requested section by name. */
-  secname.assign(argv[2]);
-  sec = NULL;
-  for(i = 0; i < bin.sections.size(); i++) {
-    if(bin.sections[i].name == secname) {
-      sec = &bin.sections[i];
+  section_name.assign(argv[2]);
+  section = NULL;
+  for(section_index = 0; section_index < binary.sections.size(); section_index++) {
+    if(binary.sections[section_index].name == section_name) {
+      section = &binary.sections[section_index];
       break;
     }
   }
 
-  if(!sec) {
-    fprintf(stderr, "section '%s' not found\n", secname.c_str());
+  if(!section) {
+    fprintf(stderr, "section '%s' not found\n", section_name.c_str());
     fprintf(stderr, "available sections:\n");
-    for(i = 0; i < bin.sections.size(); i++) {
-      fprintf(stderr, "  %s\n", bin.sections[i].name.c_str());
+    for(section_index = 0; section_index < binary.sections.size(); section_index++) {
+      fprintf(stderr, "  %s\n", binary.sections[section_index].name.c_str());
     }
-    ret = 1;
+    exit_code = 1;
   } else {
     printf("contents of section '%s' (%s, vma 0x%016jx, %ju bytes)\n",
-           sec->name.c_str(),
-           sec->type == Section::SEC_TYPE_CODE ? "CODE" : "DATA",
-           (uintmax_t)sec->vma, (uintmax_t)sec->size);
-    hexdump(sec->bytes, sec->size, sec->vma);
-    ret = 0;
+           section->name.c_str(),
+           section->type == Section::SEC_TYPE_CODE ? "CODE" : "DATA",
+           (uintmax_t)section->vma, (uintmax_t)section->size);
+    hexdump(section->bytes, section->size, section->vma);
+    exit_code = 0;
   }
 
-  unload_binary(&bin);
+  unload_binary(&binary);
 
-  return ret;
+  return exit_code;
 }
