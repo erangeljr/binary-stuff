@@ -83,8 +83,9 @@ public:
   };
   /** Supported instruction-set architectures. */
   enum BinaryArch {
-    ARCH_NONE = 0,
-    ARCH_X86  = 1
+    ARCH_NONE    = 0,
+    ARCH_X86     = 1,  /**< 32-bit i386 or 64-bit x86-64.          */
+    ARCH_AARCH64 = 2   /**< 64-bit ARM (AArch64), or its ILP32 ABI. */
   };
 
   /** Initialize a binary with no detected format, architecture, or entry point. */

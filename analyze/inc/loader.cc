@@ -434,19 +434,40 @@ load_binary_bfd(std::string &filename, Binary *binary,
     goto fail;
   }
 
-  /* Normalize architecture metadata to the loader's limited x86 model. */
+  /* Normalize architecture metadata to the architectures the loader supports.
+   * Machine numbers are only meaningful within one architecture (for
+   * example bfd_mach_aarch64 is 0), so check the architecture first. */
   arch_info = bfd_get_arch_info(bfd_handle);
   binary->architecture_name = std::string(arch_info->printable_name);
-  switch(arch_info->mach) {
-  case bfd_mach_i386_i386:
+  switch(arch_info->arch) {
+  case bfd_arch_i386:
     binary->architecture = Binary::ARCH_X86;
-    binary->address_width_bits = 32;
+    switch(arch_info->mach) {
+    case bfd_mach_i386_i386:
+      binary->address_width_bits = 32;
+      break;
+    case bfd_mach_x86_64:
+      binary->address_width_bits = 64;
+      break;
+    default:
+      goto unsupported_architecture;
+    }
     break;
-  case bfd_mach_x86_64:
-    binary->architecture = Binary::ARCH_X86;
-    binary->address_width_bits = 64;
+  case bfd_arch_aarch64:
+    binary->architecture = Binary::ARCH_AARCH64;
+    switch(arch_info->mach) {
+    case bfd_mach_aarch64:
+      binary->address_width_bits = 64;
+      break;
+    case bfd_mach_aarch64_ilp32:
+      binary->address_width_bits = 32;
+      break;
+    default:
+      goto unsupported_architecture;
+    }
     break;
   default:
+  unsupported_architecture:
     fprintf(stderr, "unsupported architecture (%s)\n",
             arch_info->printable_name);
     goto fail;
